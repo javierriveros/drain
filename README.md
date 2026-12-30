@@ -1,12 +1,18 @@
 # Drain
 
-A macOS menu bar app that explains battery drops: when they happened, how long they took, how much power was used and which processes were busy. It also tells you when a sudden drop was only the battery gauge correcting itself.
+A tiny macOS menu bar app that explains battery drops: when they happened, how long they took, how much power was used and which processes were busy. It also spots sudden drops that are only the battery gauge correcting itself.
 
-It has no polling timer. macOS wakes it when the battery changes.
+```
+Today, 10:03   75% → 32%   2h 33m   15 W
+WindowServer 17% · Virtual machine 16% · Brave Browser 13%
+Today, 12:43   16% → 9%   2s   gauge correction
+```
 
-## Build and install
+There is no polling timer: macOS wakes it when the battery changes. Each recorded change costs about 20 ms of CPU on an M4 Max, and the app uses about 14 MB of memory.
 
-Needs Rust 1.92 or later, on Apple Silicon.
+## Install
+
+Needs Apple Silicon and Rust 1.92 or later.
 
 ```sh
 scripts/bundle.sh
@@ -14,35 +20,24 @@ cp -R dist/Drain.app /Applications/
 open /Applications/Drain.app
 ```
 
-The script signs with your Apple Development certificate if you have one. Without it the app still works, but macOS blocks its notifications.
+The script signs with your Apple Development certificate if you have one. Without it, macOS blocks the app's notifications.
 
-Turn on **Open at Login** from the menu if you want it. The first alert asks for notification permission.
+## Good to know
+
+- Process figures are percentages of one CPU core, not shares of the battery. Screen and GPU power are not attributed.
+- `~` marks estimated watts.
+- Processes that start and exit between two battery changes are missed, and `kernel_task` is never listed.
+- Process use is not recorded while plugged in.
+- History stays on your Mac, in `~/Library/Application Support/Drain/`, for 30 days.
 
 ## Development
 
 ```sh
 cargo test
-cargo run -- --once                    # print one battery reading
-cargo run --release --example cost     # CPU used per wake-up
+cargo run -- --once                  # print one battery reading
+cargo run --release --example cost   # measure CPU per wake-up
 ```
 
-Measured on an M4 Max: about 20 ms of CPU per recorded battery change, counting `ps`, 0.05 ms per ignored wake-up, and about 14 MB of memory.
+## License
 
-## Data
-
-Everything stays in `~/Library/Application Support/Drain/history.jsonl`. Entries older than 30 days are removed at launch.
-
-To remove the app, turn off Open at Login, quit, then delete `Drain.app` and that folder.
-
-## What the figures mean
-
-- Percentages are of one CPU core while the Mac was awake. They are not each app's share of the battery.
-- `~` marks watts estimated from the charge used, because macOS had no fresh power totals.
-- A gauge correction is a drop of 3 or more points within a minute that would need over 150 W, after allowing for time asleep.
-
-## Limits
-
-- Screen and GPU power are not attributed to anything.
-- Processes that start and exit between two battery changes are missed.
-- `kernel_task` is not reported by `ps`, so it never appears.
-- Process use is not recorded while plugged in, and nothing is recorded while the app is closed.
+[MIT](LICENSE)
