@@ -3,8 +3,14 @@ use crate::recorder::Reading;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
-use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem};
-use objc2_foundation::{NSString, ns_string};
+use objc2_app_kit::{
+    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSForegroundColorAttributeName, NSMenu,
+    NSMenuItem,
+};
+use objc2_foundation::{
+    NSAttributedString, NSDate, NSDateFormatter, NSDateFormatterStyle, NSDictionary, NSString,
+    ns_string,
+};
 
 const SHOWN: usize = 10;
 
@@ -29,9 +35,9 @@ pub fn duration(secs: i64) -> String {
     }
 }
 
-pub fn lines(p: &Period) -> Vec<String> {
+pub fn lines(p: &Period, when: &str) -> Vec<String> {
     let mut head = format!(
-        "{}% → {}%   {}",
+        "{when}   {}% → {}%   {}",
         p.start_pct,
         p.end_pct,
         duration(p.end - p.start)
@@ -68,38 +74,58 @@ pub struct Contents<'a> {
 
 pub fn fill(menu: &NSMenu, c: &Contents, target: &AnyObject, mtm: MainThreadMarker) {
     menu.removeAllItems();
-    menu.addItem(&item(&status(c.reading), None, None, mtm));
+    menu.addItem(&info(&status(c.reading), mtm));
     if c.history_failed {
-        menu.addItem(&item("History could not be saved", None, None, mtm));
+        menu.addItem(&info("History could not be saved", mtm));
     }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     if c.periods.is_empty() {
-        menu.addItem(&item("No drain recorded yet", None, None, mtm));
+        menu.addItem(&info("No drain recorded yet", mtm));
     }
+    let dates = NSDateFormatter::new();
+    dates.setDateStyle(NSDateFormatterStyle::ShortStyle);
+    dates.setTimeStyle(NSDateFormatterStyle::ShortStyle);
+    dates.setDoesRelativeDateFormatting(true);
     for period in c.periods.iter().rev().take(SHOWN) {
-        for (i, line) in lines(period).iter().enumerate() {
-            let row = item(line, None, None, mtm);
-            if i > 0 {
-                row.setEnabled(false);
-                row.setIndentationLevel(1);
-            }
+        let when =
+            dates.stringFromDate(&NSDate::dateWithTimeIntervalSince1970(period.start as f64));
+        for (i, line) in lines(period, &when.to_string()).iter().enumerate() {
+            let row = info(line, mtm);
+            row.setIndentationLevel(i as isize);
             menu.addItem(&row);
         }
     }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    let login = item("Open at Login", Some(sel!(toggleLogin:)), Some(target), mtm);
+    let login = button("Open at Login", sel!(toggleLogin:), Some(target), mtm);
     login.setState(if c.opens_at_login {
         NSControlStateValueOn
     } else {
         NSControlStateValueOff
     });
     menu.addItem(&login);
-    menu.addItem(&item("Quit", Some(sel!(terminate:)), None, mtm));
+    menu.addItem(&button("Quit", sel!(terminate:), None, mtm));
 }
 
-fn item(
+fn info(text: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    let item = NSMenuItem::new(mtm);
+    item.setEnabled(false);
+    // Disabled rows do not highlight, but macOS dims them unless they set their own colour.
+    let colour = NSColor::labelColor();
+    let attributes = NSDictionary::from_slices(
+        // SAFETY: this is a constant string exported by AppKit.
+        &[unsafe { NSForegroundColorAttributeName }],
+        &[colour.as_ref() as &AnyObject],
+    );
+    // SAFETY: the foreground colour attribute takes an NSColor.
+    let title =
+        unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attributes) };
+    item.setAttributedTitle(Some(&title));
+    item
+}
+
+fn button(
     title: &str,
-    action: Option<Sel>,
+    action: Sel,
     target: Option<&AnyObject>,
     mtm: MainThreadMarker,
 ) -> Retained<NSMenuItem> {
@@ -108,7 +134,7 @@ fn item(
         let item = NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),
             &NSString::from_str(title),
-            action,
+            Some(action),
             ns_string!(""),
         );
         item.setTarget(target);
@@ -165,9 +191,9 @@ mod tests {
     #[test]
     fn describes_a_discharge() {
         assert_eq!(
-            lines(&discharge()),
+            lines(&discharge(), "Today at 09:48"),
             [
-                "75% → 32%   2h 33m   15 W",
+                "Today at 09:48   75% → 32%   2h 33m   15 W",
                 "WindowServer 17% · Virtual machine 16%"
             ]
         );
@@ -181,9 +207,15 @@ mod tests {
             value: 15.2,
             estimated: true,
         });
-        assert_eq!(lines(&p), ["75% → 32%   2h 33m   ~15 W"]);
+        assert_eq!(
+            lines(&p, "Today at 09:48"),
+            ["Today at 09:48   75% → 32%   2h 33m   ~15 W"]
+        );
         p.watts = None;
-        assert_eq!(lines(&p), ["75% → 32%   2h 33m"]);
+        assert_eq!(
+            lines(&p, "Today at 09:48"),
+            ["Today at 09:48   75% → 32%   2h 33m"]
+        );
     }
 
     #[test]
@@ -193,7 +225,10 @@ mod tests {
             top: vec![],
             ..discharge()
         };
-        assert_eq!(lines(&p), ["75% → 32%   2h 33m (2h asleep)   15 W"]);
+        assert_eq!(
+            lines(&p, "Today at 09:48"),
+            ["Today at 09:48   75% → 32%   2h 33m (2h asleep)   15 W"]
+        );
     }
 
     #[test]
@@ -208,7 +243,10 @@ mod tests {
             top: vec![],
             ..discharge()
         };
-        assert_eq!(lines(&p), ["16% → 9%   2s   gauge correction"]);
+        assert_eq!(
+            lines(&p, "Today at 09:48"),
+            ["Today at 09:48   16% → 9%   2s   gauge correction"]
+        );
     }
 
     #[test]

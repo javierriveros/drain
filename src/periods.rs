@@ -30,6 +30,7 @@ pub struct Period {
 const CORRECTION_WINDOW_SECS: i64 = 60;
 const CORRECTION_MIN_POINTS: u8 = 3;
 const CORRECTION_WATTS: f64 = 150.0;
+const SLEEP_WATTS: f64 = 3.0;
 const DEFAULT_CAPACITY_WH: f64 = 70.0;
 const HIGH_DRAIN_WATTS: f64 = 35.0;
 const HIGH_DRAIN_SECS: f64 = 600.0;
@@ -37,7 +38,7 @@ const TOP_LIMIT: usize = 5;
 
 pub fn periods(samples: &[Sample]) -> Vec<Period> {
     samples
-        .chunk_by(|a, b| !a.on_ac && !b.on_ac && !b.launch)
+        .chunk_by(|a, b| !a.on_ac && !b.launch && b.pct <= a.pct)
         .flat_map(unbroken_run)
         .collect()
 }
@@ -70,23 +71,33 @@ fn unbroken_run(run: &[Sample]) -> Vec<Period> {
 }
 
 fn correction_end(run: &[Sample], first: usize) -> Option<usize> {
-    let before = &run[first - 1];
     let mut end = None;
     for i in first..run.len() {
         if run[i].pct >= run[i - 1].pct || run[i].wall - run[first].wall > CORRECTION_WINDOW_SECS {
             break;
         }
-        end = Some(i);
+        if is_too_fast(&run[first - 1], &run[first], &run[i]) {
+            end = Some(i);
+        }
     }
-    let last = &run[end?];
+    end
+}
+
+fn is_too_fast(before: &Sample, first: &Sample, last: &Sample) -> bool {
     let points = before.pct - last.pct;
-    let secs = (last.wall - run[first].prev_seen).max(1) as f64;
+    if points < CORRECTION_MIN_POINTS {
+        return false;
+    }
     let capacity = last.capacity_wh.unwrap_or(DEFAULT_CAPACITY_WH);
+    let slept_wh = asleep_secs(before, last) / 3600.0 * SLEEP_WATTS;
     // Percentages are rounded, so real use can be almost one point less than shown.
-    let watts = f64::from(points.saturating_sub(1)) / 100.0 * capacity * 3600.0 / secs;
-    (points >= CORRECTION_MIN_POINTS && watts > CORRECTION_WATTS)
-        .then_some(end)
-        .flatten()
+    let used_wh = f64::from(points - 1) / 100.0 * capacity - slept_wh;
+    let secs = (last.wall - first.prev_seen).max(1) as f64;
+    used_wh * 3600.0 / secs > CORRECTION_WATTS
+}
+
+fn asleep_secs(a: &Sample, b: &Sample) -> f64 {
+    ((b.wall - a.wall) as f64 - (b.awake - a.awake)).max(0.0)
 }
 
 fn discharge(run: &[Sample]) -> Option<Period> {
@@ -95,9 +106,11 @@ fn discharge(run: &[Sample]) -> Option<Period> {
         return None;
     }
     let awake_secs = b.awake - a.awake;
+    // Plugging in takes no process snapshot, so CPU use is only known up to the last battery sample.
+    let measured_secs = run.iter().rfind(|s| !s.on_ac)?.awake - a.awake;
     let mut totals = HashMap::new();
     for (name, secs) in run[1..].iter().flat_map(|s| &s.top) {
-        *totals.entry(name.clone()).or_default() += secs / awake_secs.max(1.0) * 100.0;
+        *totals.entry(name.clone()).or_default() += secs / measured_secs.max(1.0) * 100.0;
     }
     Some(Period {
         kind: Kind::Discharge,
@@ -106,7 +119,7 @@ fn discharge(run: &[Sample]) -> Option<Period> {
         start_pct: a.pct,
         end_pct: b.pct,
         awake_secs,
-        asleep_secs: ((b.wall - a.wall) as f64 - awake_secs).max(0.0),
+        asleep_secs: asleep_secs(a, b),
         watts: average_watts(a, b),
         top: ranked(totals, TOP_LIMIT),
     })
@@ -144,6 +157,7 @@ pub fn high_drain(since_unplug: &[Sample]) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recorder::{Reading, Recorder};
 
     fn sample(wall: i64, pct: u8) -> Sample {
         Sample {
@@ -312,5 +326,86 @@ mod tests {
     #[test]
     fn high_drain_ignores_estimates() {
         assert_eq!(high_drain(&[sample(0, 50), sample(600, 40)]), None);
+    }
+
+    fn replay(readings: &[(i64, f64, u8, bool)]) -> Vec<Sample> {
+        let mut recorder = Recorder::default();
+        readings
+            .iter()
+            .filter_map(|&(wall, awake, pct, on_ac)| {
+                let reading = Reading {
+                    wall,
+                    awake,
+                    pct,
+                    on_ac,
+                    load_mw_sum: None,
+                    load_count: None,
+                    capacity_wh: Some(90.0),
+                };
+                recorder.observe(reading, || None)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn drain_during_sleep_is_not_a_correction() {
+        let samples = replay(&[
+            (0, 0.0, 50, false),
+            (28_800, 10.0, 50, false),
+            (28_802, 12.0, 45, false),
+        ]);
+        assert_eq!(spans(&samples), [(Kind::Discharge, 50, 45)]);
+    }
+
+    #[test]
+    fn jump_after_a_short_sleep_is_a_correction() {
+        let samples = replay(&[
+            (0, 0.0, 8, false),
+            (900, 10.0, 8, false),
+            (901, 11.0, 4, false),
+        ]);
+        assert_eq!(spans(&samples), [(Kind::Correction, 8, 4)]);
+    }
+
+    #[test]
+    fn drop_first_seen_when_plugged_in_is_kept() {
+        let samples = replay(&[(0, 0.0, 50, false), (36_000, 600.0, 30, true)]);
+        assert_eq!(spans(&samples), [(Kind::Discharge, 50, 30)]);
+    }
+
+    #[test]
+    fn charging_before_it_is_noticed_keeps_the_drain() {
+        let samples = replay(&[
+            (0, 0.0, 50, false),
+            (3600, 3600.0, 48, false),
+            (9000, 4000.0, 90, true),
+        ]);
+        assert_eq!(spans(&samples), [(Kind::Discharge, 50, 48)]);
+    }
+
+    #[test]
+    fn time_after_the_last_snapshot_does_not_dilute_percentages() {
+        let mut used = sample(100, 49);
+        used.top = vec![("a".to_string(), 50.0)];
+        let plugged = Sample {
+            on_ac: true,
+            ..sample(200, 49)
+        };
+        let found = periods(&[sample(0, 50), used, plugged]);
+        assert_eq!(found[0].top, [("a".to_string(), 50.0)]);
+        assert_eq!(found[0].end, 200);
+    }
+
+    #[test]
+    fn later_drain_does_not_hide_a_jump() {
+        let small = |wall, pct| Sample {
+            capacity_wh: Some(52.0),
+            ..sample(wall, pct)
+        };
+        let samples = [small(0, 16), small(300, 13), small(340, 12)];
+        assert_eq!(
+            spans(&samples),
+            [(Kind::Correction, 16, 13), (Kind::Discharge, 13, 12)]
+        );
     }
 }

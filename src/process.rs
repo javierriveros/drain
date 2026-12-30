@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::io;
+use std::process::{Command, Output};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proc {
@@ -56,16 +58,27 @@ pub fn ranked(totals: HashMap<String, f64>, limit: usize) -> Vec<(String, f64)> 
     rows
 }
 
-pub fn snapshot() -> std::io::Result<Snapshot> {
-    let out = std::process::Command::new("/bin/ps")
+pub fn snapshot() -> io::Result<Snapshot> {
+    let out = Command::new("/bin/ps")
         .args(["-Axo", "pid=,time=,comm="])
         .output()?;
-    Ok(parse_ps(&String::from_utf8_lossy(&out.stdout)))
+    from_output(&out)
+}
+
+fn from_output(out: &Output) -> io::Result<Snapshot> {
+    let snapshot = parse_ps(&String::from_utf8_lossy(&out.stdout));
+    if out.status.success() && !snapshot.is_empty() {
+        Ok(snapshot)
+    } else {
+        Err(io::Error::other("ps gave no usable output"))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
 
     fn snap(rows: &[(i32, &str, f64)]) -> Snapshot {
         rows.iter()
@@ -133,5 +146,17 @@ mod tests {
         let b = ("b".to_string(), 1.0);
         assert_eq!(top_users(&prev, &now, 2), [x.clone(), a.clone()]);
         assert_eq!(top_users(&prev, &now, 5), [x, a, b]);
+    }
+
+    #[test]
+    fn failed_or_empty_output_is_an_error() {
+        let output = |status, stdout: &str| Output {
+            status: ExitStatus::from_raw(status),
+            stdout: stdout.into(),
+            stderr: vec![],
+        };
+        assert!(from_output(&output(9, "1 0:01.00 /bin/a\n")).is_err());
+        assert!(from_output(&output(0, "")).is_err());
+        assert!(from_output(&output(0, "1 0:01.00 /bin/a\n")).is_ok());
     }
 }
