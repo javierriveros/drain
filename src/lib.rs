@@ -1,3 +1,5 @@
+pub mod history;
 pub mod periods;
+pub mod power;
 pub mod process;
 pub mod recorder;
