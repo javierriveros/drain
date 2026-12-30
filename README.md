@@ -8,7 +8,7 @@ WindowServer 17% · Virtual machine 16% · Brave Browser 13%
 Today, 12:43   16% → 9%   2s   gauge correction
 ```
 
-There is no polling timer: macOS wakes it when the battery changes. Each recorded change costs about 20 ms of CPU on an M4 Max, and the app uses about 14 MB of memory.
+There is no polling timer: macOS wakes it when the battery changes. On an M4 Max, each battery change costs about 40 ms of CPU on battery and 20 ms while charging, opening the menu costs up to about 100 ms, and idle use is close to zero. Memory use is about 14 MB at launch and 30 MB after the menu has been opened.
 
 It also helps you save power. When simulators or containers are still running, the menu offers to stop them. Drain mentions them when you unplug, at most once an hour, and when the battery drains quickly. It never stops anything by itself.
 
