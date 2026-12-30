@@ -1,5 +1,6 @@
 use crate::periods::{Kind, Period};
 use crate::recorder::Reading;
+use crate::running::{Running, count};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
@@ -69,6 +70,7 @@ pub fn lines(p: &Period, when: &str) -> Vec<String> {
 pub struct Contents<'a> {
     pub reading: Option<&'a Reading>,
     pub periods: &'a [Period],
+    pub running: &'a Running,
     pub history_failed: bool,
     pub opens_at_login: bool,
 }
@@ -79,6 +81,23 @@ pub fn fill(menu: &NSMenu, c: &Contents, target: &AnyObject, mtm: MainThreadMark
     menu.addItem(&info(&status(c.reading), &primary, mtm));
     if c.history_failed {
         menu.addItem(&info("History could not be saved", &primary, mtm));
+    }
+    if let Some(s) = c.running.simulators {
+        let title = format!(
+            "Shut Down {} (up {})",
+            count(s.count, "Simulator"),
+            duration(s.longest_secs)
+        );
+        menu.addItem(&button(
+            &title,
+            sel!(shutDownSimulators:),
+            Some(target),
+            mtm,
+        ));
+    }
+    if !c.running.containers.is_empty() {
+        let title = format!("Stop {}…", count(c.running.containers.len(), "Container"));
+        menu.addItem(&button(&title, sel!(stopContainers:), Some(target), mtm));
     }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     if c.periods.is_empty() {
@@ -124,6 +143,7 @@ fn info(text: &str, color: &NSColor, mtm: MainThreadMarker) -> Retained<NSMenuIt
     );
     row.addSubview(&label);
     let item = NSMenuItem::new(mtm);
+    item.setTitle(&NSString::from_str(text));
     item.setView(Some(&row));
     item
 }
@@ -134,7 +154,7 @@ fn button(
     target: Option<&AnyObject>,
     mtm: MainThreadMarker,
 ) -> Retained<NSMenuItem> {
-    // SAFETY: both actions take one sender argument, and the app delegate outlives the menu.
+    // SAFETY: every action takes one sender argument, and the app delegate outlives the menu.
     unsafe {
         let item = NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),

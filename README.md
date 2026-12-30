@@ -10,9 +10,11 @@ Today, 12:43   16% → 9%   2s   gauge correction
 
 There is no polling timer: macOS wakes it when the battery changes. Each recorded change costs about 20 ms of CPU on an M4 Max, and the app uses about 14 MB of memory.
 
+It also helps you save power. When simulators or containers are still running, the menu offers to stop them. Drain mentions them when you unplug, at most once an hour, and when the battery drains quickly. It never stops anything by itself.
+
 ## Install
 
-Needs Apple Silicon and Rust 1.92 or later.
+Needs Apple Silicon, macOS 14 and Rust 1.92 or later.
 
 ```sh
 scripts/bundle.sh
@@ -28,6 +30,7 @@ The script signs with your Apple Development certificate if you have one. Withou
 - `~` marks estimated watts.
 - Processes that start and exit between two battery changes are missed, and `kernel_task` is never listed.
 - Process use is not recorded while plugged in.
+- Containers are found through the local Docker socket, so any engine that provides one works.
 - History stays on your Mac, in `~/Library/Application Support/Drain/`, for 30 days.
 
 ## Development

@@ -33,7 +33,7 @@ const CORRECTION_WATTS: f64 = 150.0;
 const SLEEP_WATTS: f64 = 3.0;
 const DEFAULT_CAPACITY_WH: f64 = 70.0;
 const HIGH_DRAIN_WATTS: f64 = 35.0;
-const HIGH_DRAIN_SECS: f64 = 600.0;
+pub const HIGH_DRAIN_SECS: f64 = 600.0;
 const TOP_LIMIT: usize = 5;
 
 pub fn periods(samples: &[Sample]) -> Vec<Period> {

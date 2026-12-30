@@ -25,6 +25,9 @@ fn parse_line(line: &str) -> Option<(i32, Proc)> {
 }
 
 pub fn display_name(path: &str) -> String {
+    if path.contains("/CoreSimulator") {
+        return "Simulator".to_string();
+    }
     let mut parts = path.split('/');
     if let Some(app) = parts.find_map(|p| p.strip_suffix(".app")) {
         return app.to_string();
@@ -113,6 +116,13 @@ mod tests {
             display_name("/S/V.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine"),
             "Virtual machine"
         );
+        for path in [
+            "/L/CoreSimulator/Devices/1/data/Containers/Bundle/Application/2/Some.app/Some",
+            "/L/CoreSimulator.framework/Versions/A/XPCServices/SimMetalHost.xpc/SimMetalHost",
+            "/X/Simulator.app/Contents/MacOS/Simulator",
+        ] {
+            assert_eq!(display_name(path), "Simulator");
+        }
     }
 
     #[test]

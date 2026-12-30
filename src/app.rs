@@ -1,21 +1,24 @@
-use drain::alerts::{self, AlertState};
+use drain::alerts::{self, Alert, AlertState};
 use drain::history::History;
 use drain::menu::{self, Contents};
 use drain::periods::periods;
 use drain::recorder::{Reading, Recorder};
+use drain::running::{self, Running};
 use drain::{power, process};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuDelegate,
-    NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy,
+    NSApplicationDelegate, NSMenu, NSMenuDelegate, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString, ns_string};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::thread;
 
 #[derive(Default)]
 struct State {
@@ -61,6 +64,31 @@ define_class!(
     }
 
     impl Delegate {
+        #[unsafe(method(shutDownSimulators:))]
+        fn shut_down_simulators(&self, _: Option<&AnyObject>) {
+            thread::spawn(|| {
+                if !running::shut_down_simulators() {
+                    let what = "the simulators".to_string();
+                    alerts::send(&Alert::StopFailed { what }, None);
+                }
+            });
+        }
+
+        #[unsafe(method(stopContainers:))]
+        fn stop_containers(&self, _: Option<&AnyObject>) {
+            let running = Running::detect();
+            if running.containers.is_empty() || !self.confirm_stop(&running) {
+                return;
+            }
+            thread::spawn(move || {
+                let failed = running.stop_containers();
+                if failed > 0 {
+                    let what = running::count(failed, "container");
+                    alerts::send(&Alert::StopFailed { what }, None);
+                }
+            });
+        }
+
         #[unsafe(method(toggleLogin:))]
         fn toggle_login(&self, _: Option<&AnyObject>) {
             // SAFETY: these calls have no preconditions beyond running in an app bundle.
@@ -106,8 +134,11 @@ impl Delegate {
 
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--test-alerts") {
-            alerts::send(&alerts::Alert::Correction { from: 16, to: 10 });
-            alerts::send(&alerts::Alert::HighDrain { watts: 40.0 });
+            announce(Alert::Unplugged);
+            announce(Alert::HighDrain {
+                watts: 40.0,
+                busiest: Some("Simulator".to_string()),
+            });
         }
     }
 
@@ -122,7 +153,7 @@ impl Delegate {
                 state.history_failed = history.append(&sample).is_err();
             }
             if let Some(alert) = state.alerts.update(&sample) {
-                alerts::send(&alert);
+                announce(alert);
             }
         }
         let title = menu::title(state.reading.as_ref());
@@ -138,6 +169,24 @@ impl Delegate {
         }
     }
 
+    fn confirm_stop(&self, running: &Running) -> bool {
+        let names: Vec<_> = running.containers.iter().map(|c| c.name.as_str()).collect();
+        let mtm = self.mtm();
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(&NSString::from_str(&format!(
+            "Stop {}?",
+            running::count(names.len(), "container")
+        )));
+        alert.setInformativeText(&NSString::from_str(&format!(
+            "They are not deleted, and you can start them again.\n\n{}",
+            names.join("\n")
+        )));
+        alert.addButtonWithTitle(ns_string!("Stop"));
+        alert.addButtonWithTitle(ns_string!("Cancel"));
+        NSApplication::sharedApplication(mtm).activate();
+        alert.runModal() == NSAlertFirstButtonReturn
+    }
+
     fn fill(&self, menu: &NSMenu) {
         let state = self.ivars().state.borrow();
         let samples = state
@@ -148,6 +197,7 @@ impl Delegate {
         let contents = Contents {
             reading: state.reading.as_ref(),
             periods: &periods(&samples),
+            running: &Running::detect(),
             history_failed: state.history_failed,
             // SAFETY: reading the status has no preconditions.
             opens_at_login: unsafe {
@@ -156,6 +206,13 @@ impl Delegate {
         };
         menu::fill(menu, &contents, self, self.mtm());
     }
+}
+
+fn announce(alert: Alert) {
+    if matches!(alert, Alert::Correction { .. }) {
+        return alerts::send(&alert, None);
+    }
+    thread::spawn(move || alerts::send(&alert, Running::detect().summary().as_deref()));
 }
 
 extern "C-unwind" fn power_changed(_: *mut c_void) {

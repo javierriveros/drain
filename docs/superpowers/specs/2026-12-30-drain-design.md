@@ -1,6 +1,6 @@
 # Drain: design
 
-Status: awaiting approval. Nothing is built yet.
+Status: built.
 
 ## Intent
 
@@ -87,3 +87,10 @@ It shows the 10 most recent periods. Percentages are of one CPU core. Helper pro
 ## Left to the builder
 
 Module layout, icon drawing, exact JSON fields and the bundling script.
+
+## Addition: still running suggestions and named alerts
+
+- The menu offers **Shut Down Simulators** (one click) and **Stop Containers…** (lists them and asks first). Nothing is stopped automatically.
+- Simulators are found with one `ps` call and containers through the local Docker socket, with a 250 ms limit so a stuck engine cannot freeze the menu.
+- These checks run only when the menu opens, on unplugging and with a high-drain alert. The unplug reminder appears at most once an hour.
+- High-drain alerts name the busiest app by CPU over the last 10 minutes, leaving out WindowServer, plus anything still running.
