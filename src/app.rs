@@ -1,3 +1,4 @@
+use drain::alerts::{self, AlertState};
 use drain::history::History;
 use drain::menu::{self, Contents};
 use drain::periods::periods;
@@ -19,6 +20,7 @@ use std::path::PathBuf;
 #[derive(Default)]
 struct State {
     recorder: Recorder,
+    alerts: AlertState,
     history: Option<History>,
     history_failed: bool,
     reading: Option<Reading>,
@@ -101,6 +103,12 @@ impl Delegate {
         }
         power::on_change(power_changed);
         self.refresh();
+
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--test-alerts") {
+            alerts::send(&alerts::Alert::Correction { from: 16, to: 10 });
+            alerts::send(&alerts::Alert::HighDrain { watts: 40.0 });
+        }
     }
 
     fn refresh(&self) {
@@ -109,9 +117,13 @@ impl Delegate {
         state.reading = power::read();
         if let Some(reading) = state.reading
             && let Some(sample) = state.recorder.observe(reading, || process::snapshot().ok())
-            && let Some(history) = &state.history
         {
-            state.history_failed = history.append(&sample).is_err();
+            if let Some(history) = &state.history {
+                state.history_failed = history.append(&sample).is_err();
+            }
+            if let Some(alert) = state.alerts.update(&sample) {
+                alerts::send(&alert);
+            }
         }
         let title = menu::title(state.reading.as_ref());
         if title != state.title

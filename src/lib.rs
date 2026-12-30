@@ -1,3 +1,4 @@
+pub mod alerts;
 pub mod history;
 pub mod menu;
 pub mod periods;
