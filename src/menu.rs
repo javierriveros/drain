@@ -4,15 +4,16 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSForegroundColorAttributeName, NSMenu,
-    NSMenuItem,
+    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSMenu, NSMenuItem,
+    NSTextField, NSView,
 };
 use objc2_foundation::{
-    NSAttributedString, NSDate, NSDateFormatter, NSDateFormatterStyle, NSDictionary, NSString,
-    ns_string,
+    NSDate, NSDateFormatter, NSDateFormatterStyle, NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 
 const SHOWN: usize = 10;
+const ROW_INSET: f64 = 14.0;
+const ROW_HEIGHT: f64 = 22.0;
 
 pub fn title(r: Option<&Reading>) -> String {
     r.map_or("–".to_string(), |r| format!("{}%", r.pct))
@@ -73,14 +74,15 @@ pub struct Contents<'a> {
 }
 
 pub fn fill(menu: &NSMenu, c: &Contents, target: &AnyObject, mtm: MainThreadMarker) {
+    let (primary, secondary) = (NSColor::labelColor(), NSColor::secondaryLabelColor());
     menu.removeAllItems();
-    menu.addItem(&info(&status(c.reading), mtm));
+    menu.addItem(&info(&status(c.reading), &primary, mtm));
     if c.history_failed {
-        menu.addItem(&info("History could not be saved", mtm));
+        menu.addItem(&info("History could not be saved", &primary, mtm));
     }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     if c.periods.is_empty() {
-        menu.addItem(&info("No drain recorded yet", mtm));
+        menu.addItem(&info("No drain recorded yet", &primary, mtm));
     }
     let dates = NSDateFormatter::new();
     dates.setDateStyle(NSDateFormatterStyle::ShortStyle);
@@ -90,9 +92,8 @@ pub fn fill(menu: &NSMenu, c: &Contents, target: &AnyObject, mtm: MainThreadMark
         let when =
             dates.stringFromDate(&NSDate::dateWithTimeIntervalSince1970(period.start as f64));
         for (i, line) in lines(period, &when.to_string()).iter().enumerate() {
-            let row = info(line, mtm);
-            row.setIndentationLevel(i as isize);
-            menu.addItem(&row);
+            let color = if i == 0 { &primary } else { &secondary };
+            menu.addItem(&info(line, color, mtm));
         }
     }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -106,20 +107,24 @@ pub fn fill(menu: &NSMenu, c: &Contents, target: &AnyObject, mtm: MainThreadMark
     menu.addItem(&button("Quit", sel!(terminate:), None, mtm));
 }
 
-fn info(text: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
-    let item = NSMenuItem::new(mtm);
-    item.setEnabled(false);
-    // Disabled rows do not highlight, but macOS dims them unless they set their own colour.
-    let colour = NSColor::labelColor();
-    let attributes = NSDictionary::from_slices(
-        // SAFETY: this is a constant string exported by AppKit.
-        &[unsafe { NSForegroundColorAttributeName }],
-        &[colour.as_ref() as &AnyObject],
+fn info(text: &str, color: &NSColor, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    // Enabled rows highlight and disabled rows are dimmed, so plain text needs its own view.
+    let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+    label.setFont(Some(&NSFont::menuFontOfSize(0.0)));
+    label.setTextColor(Some(color));
+    label.sizeToFit();
+    let size = label.frame().size;
+    label.setFrameOrigin(NSPoint::new(ROW_INSET, (ROW_HEIGHT - size.height) / 2.0));
+    let row = NSView::initWithFrame(
+        NSView::alloc(mtm),
+        NSRect::new(
+            NSPoint::ZERO,
+            NSSize::new(size.width + ROW_INSET * 2.0, ROW_HEIGHT),
+        ),
     );
-    // SAFETY: the foreground colour attribute takes an NSColor.
-    let title =
-        unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attributes) };
-    item.setAttributedTitle(Some(&title));
+    row.addSubview(&label);
+    let item = NSMenuItem::new(mtm);
+    item.setView(Some(&row));
     item
 }
 
