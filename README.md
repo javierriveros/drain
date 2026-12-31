@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" width="128" alt="Drain logo: a battery with a drop falling out of it">
+
 # Drain
 
 A tiny macOS menu bar app that explains battery drops: when they happened, how long they took, how much power was used and which processes were busy. It also spots sudden drops that are only the battery gauge correcting itself.
@@ -39,6 +41,7 @@ The script signs with your Apple Development certificate if you have one. Withou
 cargo test
 cargo run -- --once                  # print one battery reading
 cargo run --release --example cost   # measure CPU per wake-up
+swift scripts/icons.swift            # rebuild the icons after editing assets/*.svg
 ```
 
 ## License

@@ -7,13 +7,15 @@ use drain::running::{self, Running};
 use drain::{power, process};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy,
-    NSApplicationDelegate, NSMenu, NSMenuDelegate, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSApplicationDelegate, NSCellImagePosition, NSImage, NSMenu, NSMenuDelegate, NSStatusBar,
+    NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString, ns_string};
+use objc2_foundation::{
+    NSData, NSNotification, NSObject, NSObjectProtocol, NSSize, NSString, ns_string,
+};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::c_void;
@@ -121,6 +123,10 @@ impl Delegate {
         menu.setDelegate(Some(ProtocolObject::from_ref(self)));
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         item.setMenu(Some(&menu));
+        if let (Some(button), Some(logo)) = (item.button(mtm), logo()) {
+            button.setImage(Some(&logo));
+            button.setImagePosition(NSCellImagePosition::ImageLeading);
+        }
         let _ = self.ivars().item.set(item);
 
         let history = history_path().map(|path| History::open(path, power::now()));
@@ -206,6 +212,14 @@ impl Delegate {
         };
         menu::fill(menu, &contents, self, self.mtm());
     }
+}
+
+fn logo() -> Option<Retained<NSImage>> {
+    let png = NSData::with_bytes(include_bytes!("../assets/menubar.png"));
+    let image = NSImage::initWithData(NSImage::alloc(), &png)?;
+    image.setSize(NSSize::new(12.0, 18.0));
+    image.setTemplate(true);
+    Some(image)
 }
 
 fn announce(alert: Alert) {

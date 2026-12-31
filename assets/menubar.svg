@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="302 204 420 630">
+  <mask id="gap" maskUnits="userSpaceOnUse" x="302" y="204" width="420" height="630">
+    <rect x="302" y="204" width="420" height="630" fill="#fff"/>
+    <path d="M512 556C536.1 609.3 598 679 598 732.3A86 86 0 0 1 426 732.3C426 679 487.9 609.3 512 556Z" fill="#000" stroke="#000" stroke-width="76"/>
+  </mask>
+  <path d="M432 262V244A30 30 0 0 1 462 214H562A30 30 0 0 1 592 244V262H606A92 92 0 0 1 698 354V624A92 92 0 0 1 606 716H418A92 92 0 0 1 326 624V354A92 92 0 0 1 418 262Z" mask="url(#gap)"/>
+  <path d="M512 556C536.1 609.3 598 679 598 732.3A86 86 0 0 1 426 732.3C426 679 487.9 609.3 512 556Z"/>
+</svg>
